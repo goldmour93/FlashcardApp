@@ -97,6 +97,11 @@ EOF
                     set -eu
                     docker run --rm --network "${COMPOSE_PROJECT_NAME}_default" curlimages/curl:8.16.0 --fail --silent --show-error --retry 20 --retry-delay 3 --retry-connrefused http://api:8080/ | grep -F "Flashcard API is running"
                 '''
+                echo 'Checking API liveness independently of PostgreSQL'
+                sh '''
+                    set -eu
+                    docker run --rm --network "${COMPOSE_PROJECT_NAME}_default" curlimages/curl:8.16.0 --fail --silent --show-error --retry 20 --retry-delay 3 --retry-connrefused http://api:8080/health/live | grep -Fx '{"status":"alive"}'
+                '''
                 echo 'Checking that the API can connect to PostgreSQL'
                 sh '''
                     docker run --rm --network "${COMPOSE_PROJECT_NAME}_default" curlimages/curl:8.16.0 --fail --silent --show-error --retry 20 --retry-delay 3 --retry-connrefused http://api:8080/health/ready
