@@ -8,6 +8,9 @@ public static class HealthEndpoints
     {
         endpoints.MapGet("/", () => "Flashcard API is running");
 
+        // Liveness checks that the API process can respond, without depending on PostgreSQL.
+        endpoints.MapGet("/health/live", () => Results.Ok(new { status = "alive" }));
+
         // Readiness is different from liveness: it verifies real database connectivity.
         endpoints.MapGet("/health/ready", async (IConfiguration config, CancellationToken cancellationToken) =>
         {
