@@ -1,0 +1,18 @@
+
+---
+- name: Test FlashcardApp EC2 servers
+  hosts: webservers
+
+  tasks:
+    - name: Ping the server
+      ansible.builtin.ping:
+
+    - name: Run a basic uptime command
+      ansible.builtin.command: uptime
+      register: uptime_output
+      changed_when: false
+
+    - name: Display uptime
+      ansible.builtin.debug:
+        var: uptime_output.stdout
+
