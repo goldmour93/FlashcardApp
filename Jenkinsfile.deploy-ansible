@@ -1,0 +1,158 @@
+
+pipeline {
+    agent any
+
+    options {
+        skipDefaultCheckout(true)
+        disableConcurrentBuilds()
+        timeout(time: 20, unit: 'MINUTES')
+    }
+
+    parameters {
+        string(
+            name: 'IMAGE_TAG',
+            defaultValue: '',
+            description: 'Published 12-character Git commit image tag'
+        )
+    }
+
+    environment {
+        IMAGE_REPO = 'goldmour/flashcardapp-api'
+    }
+
+    stages {
+        stage('Validate Deployment Inputs') {
+            steps {
+                script {
+                    if (!(params.IMAGE_TAG ==~ /^[0-9a-f]{12}$/)) {
+                        error('IMAGE_TAG must be a published 12-character Git SHA')
+                    }
+
+                    if (!((env.FLASHCARD_ANSIBLE_HOST ?: '') ==~ '[A-Za-z0-9][A-Za-z0-9.-]*')) {
+                        error('Ansible Controller host is missing or invalid')
+                    }
+
+                    if (!((env.FLASHCARD_ANSIBLE_FINGERPRINT ?: '') ==~ 'SHA256:[A-Za-z0-9+/]{43}')) {
+                        error('Ansible Controller fingerprint is missing or invalid')
+                    }
+                }
+            }
+        }
+
+        stage('Checkout Deployment Configuration') {
+            steps {
+                checkout scm
+                sh '''
+                    set -eu
+                    test -f deploy/ansible/deploy.yml
+                    test -f deploy/ec2/compose.yaml
+                    git rev-parse HEAD
+                '''
+            }
+        }
+
+        stage('Verify Published Docker Image') {
+            steps {
+                sh '''
+                    set -eu
+                    docker manifest inspect "$IMAGE_REPO:$IMAGE_TAG" > /dev/null
+                    echo "Published application image verified: $IMAGE_TAG"
+                '''
+            }
+        }
+
+        stage('Deploy with Ansible') {
+            steps {
+                sshagent(credentials: ['ec2-ssh-key']) {
+                    sh '''
+set -eu
+
+TMP_DIR=$(mktemp -d)
+KNOWN_HOSTS="$TMP_DIR/known_hosts"
+REMOTE_DIR=""
+
+ssh_controller() {
+    ssh -A -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$KNOWN_HOSTS" "ec2-user@$FLASHCARD_ANSIBLE_HOST" "$@"
+}
+
+cleanup() {
+    if [ -n "$REMOTE_DIR" ]; then
+        ssh_controller "rm -rf -- '$REMOTE_DIR'" || true
+    fi
+    rm -rf -- "$TMP_DIR"
+}
+
+trap cleanup EXIT
+
+# Verify the identity of the Ansible Controller.
+ssh-keyscan -T 10 -t ed25519 "$FLASHCARD_ANSIBLE_HOST" > "$KNOWN_HOSTS"
+
+ACTUAL=$(ssh-keygen -lf "$KNOWN_HOSTS" | awk '{print $2}')
+
+if [ "$ACTUAL" != "$FLASHCARD_ANSIBLE_FINGERPRINT" ]; then
+    echo "Ansible Controller fingerprint mismatch"
+    exit 1
+fi
+
+echo "Ansible Controller fingerprint verified"
+
+# Package only the required deployment configuration.
+tar -czf "$TMP_DIR/deployment.tar.gz" deploy/ansible/deploy.yml deploy/ec2/compose.yaml
+
+# Create an isolated directory on the controller.
+CANDIDATE=$(ssh_controller 'mktemp -d /tmp/flashcard-ansible.XXXXXXXX')
+
+if ! printf '%s' "$CANDIDATE" | grep -Eq '^/tmp/flashcard-ansible[.][A-Za-z0-9]{8}$'; then
+    echo "Unexpected remote staging directory"
+    exit 1
+fi
+
+REMOTE_DIR="$CANDIDATE"
+
+# Transfer the deployment configuration.
+ssh_controller "cat > '$REMOTE_DIR/deployment.tar.gz'" < "$TMP_DIR/deployment.tar.gz"
+
+# Execute the deployment remotely.
+ssh_controller "bash -se -- '$REMOTE_DIR' '$IMAGE_TAG'" <<'REMOTE'
+
+set -eu
+
+DEPLOY_STAGE="$1"
+DEPLOY_TAG="$2"
+
+cd "$DEPLOY_STAGE"
+tar -xzf deployment.tar.gz
+
+# Identify the forwarded Jenkins SSH credential.
+ssh-add -L > "$DEPLOY_STAGE/agent.pub"
+
+test -s "$DEPLOY_STAGE/agent.pub"
+test -f "$HOME/ansible-setup/inventory.ini"
+
+echo "Validating Ansible deployment configuration"
+
+ansible-playbook -i "$HOME/ansible-setup/inventory.ini" deploy/ansible/deploy.yml --syntax-check
+
+echo "Deploying FlashcardApp image $DEPLOY_TAG"
+
+ansible-playbook -i "$HOME/ansible-setup/inventory.ini" deploy/ansible/deploy.yml -e "image_tag=$DEPLOY_TAG" -e "ansible_ssh_private_key_file=$DEPLOY_STAGE/agent.pub" -e '{"ansible_ssh_args":"-o BatchMode=yes -o ControlMaster=no -o ControlPath=none -o ControlPersist=no"}'
+
+echo "Multi-server deployment completed"
+
+REMOTE
+                    '''
+                }
+            }
+        }
+    }
+
+    post {
+        success {
+            echo "FlashcardApp image ${params.IMAGE_TAG} deployed successfully across both EC2 servers."
+        }
+
+        failure {
+            echo 'Ansible deployment failed. Inspect the Console Output.'
+        }
+    }
+}

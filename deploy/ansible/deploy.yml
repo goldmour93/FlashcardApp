@@ -1,0 +1,171 @@
+---
+- name: Deploy FlashcardApp across AWS EC2 servers
+  hosts: webservers
+  serial: 1
+  any_errors_fatal: true
+
+  vars:
+    deploy_dir: /home/ec2-user/FlashcardApp/deploy/ec2
+    compose_version: "v5.6.1"
+
+  pre_tasks:
+    - name: Validate application image tag
+      ansible.builtin.assert:
+        that:
+          - (image_tag | default('')) is match('^[0-9a-f]{12}$')
+        fail_msg: "A valid 12-character Git commit image tag is required."
+
+  tasks:
+    # Install and configure Docker
+
+    - name: Ensure Docker and OpenSSL are installed
+      become: true
+      ansible.builtin.dnf:
+        name:
+          - docker
+          - openssl
+        state: present
+
+    - name: Ensure Docker service is running
+      become: true
+      ansible.builtin.service:
+        name: docker
+        state: started
+        enabled: true
+
+    - name: Add ec2-user to Docker group
+      become: true
+      ansible.builtin.user:
+        name: ec2-user
+        groups: docker
+        append: true
+
+    - name: Refresh SSH connection for group permissions
+      ansible.builtin.meta: reset_connection
+
+    # Install Docker Compose if missing
+
+    - name: Check Docker Compose installation
+      ansible.builtin.command: docker compose version
+      register: compose_check
+      changed_when: false
+      failed_when: false
+
+    - name: Create Docker CLI plugins directory
+      ansible.builtin.file:
+        path: /home/ec2-user/.docker/cli-plugins
+        state: directory
+        mode: '0755'
+
+    - name: Install Docker Compose if missing
+      ansible.builtin.get_url:
+        url: "https://github.com/docker/compose/releases/download/{{ compose_version }}/docker-compose-linux-x86_64"
+        dest: /home/ec2-user/.docker/cli-plugins/docker-compose
+        mode: '0755'
+      when: compose_check.rc != 0
+
+    - name: Verify Docker Compose
+      ansible.builtin.command: docker compose version
+      changed_when: false
+
+    # Prepare the deployment directory
+
+    - name: Ensure deployment directory exists
+      ansible.builtin.file:
+        path: "{{ deploy_dir }}"
+        state: directory
+        mode: '0755'
+
+    - name: Copy Docker Compose configuration
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../ec2/compose.yaml"
+        dest: "{{ deploy_dir }}/compose.yaml"
+        mode: '0644'
+
+    # Safely configure environment variables
+
+    - name: Check whether environment file exists
+      ansible.builtin.stat:
+        path: "{{ deploy_dir }}/.env"
+      register: env_file
+
+    - name: Check existing Docker volumes
+      ansible.builtin.command: docker volume ls -q
+      register: docker_volumes
+      changed_when: false
+
+    - name: Protect existing database credentials
+      ansible.builtin.fail:
+        msg: "Existing database volume found but .env is missing. Deployment stopped to protect the database."
+      when:
+        - not env_file.stat.exists
+        - "'flashcardapp_postgres_data' in docker_volumes.stdout_lines"
+
+    - name: Generate environment file for new deployments
+      ansible.builtin.shell: |
+        set -eu
+        umask 077
+        password="$(openssl rand -hex 24)"
+        printf 'POSTGRES_PASSWORD=%s\nIMAGE_TAG=%s\n' "$password" "{{ image_tag }}" > .env
+      args:
+        chdir: "{{ deploy_dir }}"
+        creates: "{{ deploy_dir }}/.env"
+      when: not env_file.stat.exists
+      no_log: true
+
+    - name: Ensure environment file permissions are secure
+      ansible.builtin.file:
+        path: "{{ deploy_dir }}/.env"
+        mode: '0600'
+
+    - name: Configure application image tag
+      ansible.builtin.lineinfile:
+        path: "{{ deploy_dir }}/.env"
+        regexp: '^IMAGE_TAG='
+        line: "IMAGE_TAG={{ image_tag }}"
+      no_log: true
+
+    # Deploy FlashcardApp and PostgreSQL
+
+    - name: Validate Docker Compose configuration
+      ansible.builtin.command: docker compose config --quiet
+      args:
+        chdir: "{{ deploy_dir }}"
+      changed_when: false
+      no_log: true
+
+    - name: Deploy FlashcardApp containers
+      ansible.builtin.command: docker compose up -d --no-build --pull missing
+      args:
+        chdir: "{{ deploy_dir }}"
+
+    - name: Display running containers
+      ansible.builtin.command: docker compose ps
+      args:
+        chdir: "{{ deploy_dir }}"
+      register: container_status
+      changed_when: false
+
+    - name: Display container information
+      ansible.builtin.debug:
+        var: container_status.stdout_lines
+
+    # Verify application health
+
+    - name: Verify FlashcardApp and database readiness
+      ansible.builtin.uri:
+        url: http://127.0.0.1:5000/health/ready
+        status_code: 200
+        return_content: true
+        use_proxy: false
+      register: app_health
+      until:
+        - app_health.status | default(0) == 200
+        - app_health.json.status | default('') == 'ready'
+      retries: 20
+      delay: 3
+
+    - name: Display application health result
+      ansible.builtin.debug:
+        msg: "FlashcardApp is ready on {{ inventory_hostname }}"
+
