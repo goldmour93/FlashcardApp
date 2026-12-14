@@ -3,6 +3,7 @@ pipeline {
     options {
         skipDefaultCheckout(true)
         disableConcurrentBuilds()
+        skipStagesAfterUnstable()
     }
     environment {
         IMAGE_REPO = 'goldmour/flashcardapp-api'
@@ -46,6 +47,7 @@ pipeline {
         stage('Prepare CI Containers') {
             steps {
                 script {
+                    env.IMAGE_PUBLISHED = 'false'
                     env.IMAGE_TAG = sh(script: 'git rev-parse --short=12 HEAD', returnStdout: true).trim()
                     env.COMPOSE_PROJECT_NAME = "flashcard-ci-${env.BUILD_NUMBER}"
                 }
@@ -132,6 +134,33 @@ EOF
                         docker push "$IMAGE_REPO:$IMAGE_TAG"
                     '''
                 }
+
+                script {
+                    env.IMAGE_PUBLISHED = 'true'
+                }
+            }
+        }
+
+        stage('Trigger Ansible Deployment') {
+            when {
+                expression {
+                    env.IMAGE_PUBLISHED == 'true' &&
+                    currentBuild.currentResult == 'SUCCESS'
+                }
+            }
+
+            steps {
+                echo "Triggering Ansible deployment for image ${env.IMAGE_TAG}"
+
+                build job: 'FlashcardApp-Deploy-Ansible',
+                    parameters: [
+                        string(
+                            name: 'IMAGE_TAG',
+                            value: env.IMAGE_TAG
+                        )
+                    ],
+                    wait: true,
+                    propagate: true
             }
         }
     }
