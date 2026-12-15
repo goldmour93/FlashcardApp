@@ -1,3 +1,4 @@
 # Tag Digest CI-job Build OptionalVersion
 9ea338db82bc sha256:c5d315b008031c6d55facdb3d941c278dca48b79ee9404574ba2c8293db713a9 FlashcardApp-Ci 20
 b3531e110b79 sha256:cb7dd508d9e764392e89cf194af841c5cc9fa71dfe41aaac09e0a97aa1aec8f7 FlashcardApp-Kubernetes-Candidate 1 23e-pilot
+adac5322c1bd sha256:5e5c4475e1848da4864b288b2923983d822f031c2d83af8ea70380fcfe4f9d63 FlashcardApp-Kubernetes-Candidate 2 23e-pilot
