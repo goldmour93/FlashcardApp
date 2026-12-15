@@ -2,6 +2,10 @@
 set -eu
 
 repo=goldmour/flashcardapp-api
+if [ -z "${IMAGE_TAG:-}" ] || [ -z "${IMAGE_DIGEST:-}" ]; then
+    echo 'Use Build with Parameters and provide both the tested tag and digest.' >&2
+    exit 2
+fi
 printf '%s\n' "$IMAGE_TAG" | grep -Eq '^[a-f0-9]{12}$'
 printf '%s\n' "$IMAGE_DIGEST" | grep -Eq '^sha256:[a-f0-9]{64}$'
 
