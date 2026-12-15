@@ -29,6 +29,12 @@ wait_available() {
     attempt=0
     while [ "$attempt" -lt 45 ]; do
         state=$(k get deployment flashcardapp-api -o 'jsonpath={.metadata.generation}{" "}{.status.observedGeneration}{" "}{.spec.replicas}{" "}{.status.updatedReplicas}{" "}{.status.availableReplicas}{" "}{.status.replicas}{" "}{.spec.template.spec.containers[0].image}')
+        # Report point-in-time readiness while old and new Pods may coexist.
+        response=$(k get --raw "/api/v1/namespaces/$namespace/services/flashcardapp-api/proxy/health/ready" 2>/dev/null) || response=''
+        sample=fail
+        if [ "$response" = '{"status":"ready"}' ]; then sample=pass; fi
+        printf 'Rollout sample %s %s readiness=%s generation/observed/desired/updated/available/total/image: %s\n' \
+            "$(date -u +%H:%M:%SZ)" "$target" "$sample" "$state"
         # Kubernetes supplies only integers and a single image reference in this query.
         set -- $state
         if [ "$#" -eq 7 ] && [ "$1" = "$2" ] && [ "$3" -gt 0 ] &&
@@ -55,7 +61,12 @@ verify_endpoint() {
 smoke() {
     verify_endpoint / 'Flashcard API is running' &&
         verify_endpoint /health/live '{"status":"alive"}' &&
-        verify_endpoint /health/ready '{"status":"ready"}'
+        verify_endpoint /health/ready '{"status":"ready"}' || return 1
+    version=$(awk -v digest="${expected#*@}" '$2 == digest { print $5; exit }' deploy/kubernetes-promote/tested-releases.txt)
+    if [ -n "$version" ]; then
+        printf '%s\n' "$version" | grep -Eq '^[a-z0-9-]+$' || return 1
+        verify_endpoint /version "$(printf '{"release":"%s"}' "$version")"
+    fi
 }
 
 previous=$(image_of)
