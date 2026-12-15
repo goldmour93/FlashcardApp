@@ -8,6 +8,8 @@ public static class HealthEndpoints
     {
         endpoints.MapGet("/", () => "Flashcard API is running");
 
+        endpoints.MapGet("/version", () => Results.Ok(new { release = "23e-pilot" }));
+
         // Liveness checks that the API process can respond, without depending on PostgreSQL.
         endpoints.MapGet("/health/live", () => Results.Ok(new { status = "alive" }));
 
