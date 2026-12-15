@@ -1,0 +1,32 @@
+pipeline {
+    agent any
+    options {
+        disableConcurrentBuilds()
+        skipDefaultCheckout()
+        timeout(time: 12, unit: 'MINUTES')
+    }
+    parameters {
+        string(name: 'IMAGE_TAG', defaultValue: '9ea338db82bc', description: 'Approved, tested 12-character commit tag')
+        string(name: 'IMAGE_DIGEST', defaultValue: 'sha256:c5d315b008031c6d55facdb3d941c278dca48b79ee9404574ba2c8293db713a9', description: 'Docker Hub manifest digest recorded by CI')
+    }
+    stages {
+        stage('Verify tested release') {
+            steps {
+                checkout scm
+                sh 'sh deploy/kubernetes-promote/verify-release.sh'
+            }
+        }
+        stage('Deploy and check local staging') {
+            steps {
+                sh 'sh deploy/kubernetes-promote/deploy.sh staging'
+            }
+        }
+        stage('Promote and check AWS pilot') {
+            steps {
+                sshagent(credentials: ['ec2-ssh-key']) {
+                    sh 'sh deploy/kubernetes-promote/aws-tunnel.sh'
+                }
+            }
+        }
+    }
+}
