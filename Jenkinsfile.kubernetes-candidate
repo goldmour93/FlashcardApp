@@ -106,6 +106,20 @@ EOF
                     set -eu
                     docker run --rm --network "${COMPOSE_PROJECT_NAME}_default" curlimages/curl:8.16.0 --fail --silent --show-error http://api:8080/version | grep -Fx '{"release":"23e-pilot"}'
                 '''
+                echo 'Checking private Prometheus metrics and the application port boundary'
+                sh '''
+                    set -eu
+                    run_curl() {
+                        docker run --rm --network "${COMPOSE_PROJECT_NAME}_default" curlimages/curl:8.16.0 "$@"
+                    }
+                    run_curl -fsS http://api:8080/ >/dev/null
+                    run_curl -fsS http://api:9464/metrics > test-results/metrics-sample.txt
+                    grep -m1 '^http_requests_received_total{' test-results/metrics-sample.txt
+                    grep -m1 '^http_request_duration_seconds_bucket{' test-results/metrics-sample.txt
+                    grep -m1 '^process_working_set_bytes ' test-results/metrics-sample.txt
+                    test "$(run_curl -sS -o /dev/null -w '%{http_code}' http://api:8080/metrics)" = 404
+                    echo 'Metrics available on private listener. Application listener returned 404 for /metrics.'
+                '''
                 echo 'Checking that the API can connect to PostgreSQL'
                 sh '''
                     docker run --rm --network "${COMPOSE_PROJECT_NAME}_default" curlimages/curl:8.16.0 --fail --silent --show-error --retry 20 --retry-delay 3 --retry-connrefused http://api:8080/health/ready
@@ -119,7 +133,7 @@ EOF
                     // Standalone Pipeline jobs may not populate GIT_BRANCH/BRANCH_NAME.
                     // Only publish if this checkout is the currently fetched rollout-candidate commit.
                     sh(
-                        script: 'test "$(git rev-parse HEAD)" = "$(git rev-parse refs/remotes/origin/feature/kubernetes-rollout-candidate)"',
+                        script: 'test "$(git rev-parse HEAD)" = "$(git rev-parse refs/remotes/origin/feature/flashcard-prometheus)"',
                         returnStatus: true
                     ) == 0
                 }
