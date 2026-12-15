@@ -1,3 +1,4 @@
+using Prometheus;
 using FlashcardApp.Api.Endpoints;
 using FlashcardApp.Core.Interfaces;
 using FlashcardApp.Core.Services;
@@ -19,5 +20,20 @@ builder.Services.AddSingleton<IUserRepository>(_ =>
 
 builder.Services.AddSingleton<UserService>();
 var app = builder.Build();
+const int metricsPort = 9464;
+app.UseRouting();
+app.Use(async (context, next) =>
+{
+    var isMetricsPath = context.Request.Path.StartsWithSegments("/metrics", StringComparison.OrdinalIgnoreCase);
+    if (isMetricsPath != (context.Connection.LocalPort == metricsPort))
+    {
+        context.Response.StatusCode = StatusCodes.Status404NotFound;
+        return;
+    }
+
+    await next(context);
+});
+app.UseHttpMetrics();
+app.MapMetrics();
 app.MapHealthEndpoints();
 app.Run();
