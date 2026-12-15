@@ -1,0 +1,43 @@
+global:
+  scrape_interval: 15s
+  scrape_timeout: 5s
+scrape_configs:
+  - job_name: flashcardapp-aws
+    scheme: https
+    authorization:
+      credentials_file: token
+    tls_config:
+      ca_file: ca.crt
+      server_name: __PILOT_TLS_NAME__
+    kubernetes_sd_configs:
+      - role: pod
+        api_server: https://127.0.0.1:16444
+        authorization:
+          credentials_file: token
+        tls_config:
+          ca_file: ca.crt
+          server_name: __PILOT_TLS_NAME__
+        namespaces:
+          names: [flashcard-aws]
+        selectors:
+          - role: pod
+            label: app=flashcardapp-api
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_container_name, __meta_kubernetes_pod_container_port_number]
+        regex: api;8080
+        action: keep
+      - source_labels: [__meta_kubernetes_pod_ready]
+        regex: "true"
+        action: keep
+      - source_labels: [__meta_kubernetes_namespace, __meta_kubernetes_pod_name]
+        regex: "(.+);(.+)"
+        target_label: __metrics_path__
+        replacement: "/api/v1/namespaces/${1}/pods/${2}:9464/proxy/metrics"
+      - target_label: __address__
+        replacement: "127.0.0.1:16444"
+      - source_labels: [__meta_kubernetes_pod_name]
+        target_label: instance
+      - source_labels: [__meta_kubernetes_pod_node_name]
+        target_label: node
+      - source_labels: [__meta_kubernetes_namespace]
+        target_label: namespace

@@ -33,7 +33,7 @@ app.Use(async (context, next) =>
 
     await next(context);
 });
-app.UseHttpMetrics();
+app.UseWhen(context => context.Connection.LocalPort != metricsPort, branch => branch.UseHttpMetrics());
 app.MapMetrics();
 app.MapHealthEndpoints();
 app.Run();
