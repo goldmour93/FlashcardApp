@@ -1,0 +1,20 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: flashcard-local
+resources:
+  - ../../base
+  - postgres.yaml
+images:
+  - name: flashcardapp
+    newName: goldmour/flashcardapp-api
+    digest: sha256:c5d315b008031c6d55facdb3d941c278dca48b79ee9404574ba2c8293db713a9
+patches:
+  - path: api.yaml
+configMapGenerator:
+  - name: api-settings
+    literals:
+      - ASPNETCORE_HTTP_PORTS=8080
+      - Logging__LogLevel__Microsoft.AspNetCore.Hosting.Diagnostics=Information
+  - name: postgres-init
+    files:
+      - init.sql
