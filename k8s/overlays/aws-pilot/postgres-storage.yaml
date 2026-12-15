@@ -1,0 +1,14 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+spec:
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        storageClassName: pilot-ebs-local
+        resources:
+          requests:
+            storage: 10Gi
+        accessModes: [ReadWriteOnce]

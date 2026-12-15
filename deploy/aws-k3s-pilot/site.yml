@@ -1,0 +1,130 @@
+---
+- name: Verify approved hosts and install the pinned K3s runtime
+  hosts: k3s_pilot
+  become: true
+  any_errors_fatal: true
+  pre_tasks:
+    - name: Require the pilot topology
+      ansible.builtin.assert:
+        that:
+          - groups.k3s_server | length == 1
+          - groups.k3s_agents | length == 2
+          - ansible_architecture == 'x86_64'
+          - ansible_distribution == 'Amazon'
+          - ansible_distribution_major_version == '2023'
+    - name: Request instance metadata session
+      ansible.builtin.uri:
+        url: http://169.254.169.254/latest/api/token
+        method: PUT
+        headers:
+          X-aws-ec2-metadata-token-ttl-seconds: '60'
+        return_content: true
+        use_proxy: false
+      register: metadata_session
+      no_log: true
+    - name: Read the stack tag from EC2
+      ansible.builtin.uri:
+        url: http://169.254.169.254/latest/meta-data/tags/instance/Pilot
+        headers:
+          X-aws-ec2-metadata-token: "{{ metadata_session.content }}"
+        return_content: true
+        use_proxy: false
+      register: stack_tag
+      no_log: true
+    - name: Require an exact stack match
+      ansible.builtin.assert:
+        that:
+          - pilot_stack is match('^flashcard-k3s-pilot-')
+          - stack_tag.content == pilot_stack
+  roles:
+    - k3s_runtime
+
+- name: Bootstrap the private control plane
+  hosts: k3s_server
+  become: true
+  any_errors_fatal: true
+  tasks:
+    - name: Create a distinct worker credential once
+      ansible.builtin.shell:
+        cmd: umask 077 && openssl rand -hex 32 > /etc/rancher/k3s/agent-secret
+        creates: /etc/rancher/k3s/agent-secret
+      no_log: true
+    - name: Apply server configuration
+      ansible.builtin.copy:
+        dest: /etc/rancher/k3s/config.yaml
+        mode: '0600'
+        content: |
+          node-name: {{ inventory_hostname }}
+          node-ip: {{ ansible_host }}
+          advertise-address: {{ ansible_host }}
+          tls-san: [{{ ansible_host }}]
+          write-kubeconfig-mode: '0600'
+          secrets-encryption: true
+          agent-token-file: /etc/rancher/k3s/agent-secret
+          node-taint: ['node-role.kubernetes.io/control-plane=true:NoSchedule']
+          disable: [traefik, servicelb]
+      register: server_config
+    - name: Enable the control plane
+      ansible.builtin.systemd_service:
+        name: k3s-pilot
+        daemon_reload: true
+        enabled: true
+        state: "{{ 'restarted' if server_config.changed or k3s_unit.changed or k3s_binary.changed else 'started' }}"
+    - name: Wait for the worker token
+      ansible.builtin.wait_for:
+        path: /var/lib/rancher/k3s/server/agent-token
+        timeout: 180
+    - name: Read TLS-pinned worker token for this run
+      ansible.builtin.slurp:
+        src: /var/lib/rancher/k3s/server/agent-token
+      register: worker_token
+      no_log: true
+
+- name: Join the private workers
+  hosts: k3s_agents
+  become: true
+  any_errors_fatal: true
+  tasks:
+    - name: Write worker token in a root-only file
+      ansible.builtin.copy:
+        content: "{{ hostvars[groups.k3s_server[0]].worker_token.content | b64decode | trim }}"
+        dest: /etc/rancher/k3s/join-token
+        mode: '0600'
+      register: agent_token
+      no_log: true
+    - name: Apply worker configuration
+      ansible.builtin.copy:
+        dest: /etc/rancher/k3s/config.yaml
+        mode: '0600'
+        content: |
+          server: https://{{ hostvars[groups.k3s_server[0]].ansible_host }}:6443
+          token-file: /etc/rancher/k3s/join-token
+          node-name: {{ inventory_hostname }}
+          node-ip: {{ ansible_host }}
+      register: agent_config
+    - name: Enable the worker service
+      ansible.builtin.systemd_service:
+        name: k3s-pilot
+        daemon_reload: true
+        enabled: true
+        state: "{{ 'restarted' if agent_config.changed or agent_token.changed or k3s_unit.changed or k3s_binary.changed else 'started' }}"
+
+- name: Verify each cloud node from the control plane
+  hosts: k3s_server
+  become: true
+  tasks:
+    - name: Wait for each approved node to become ready
+      ansible.builtin.command:
+        argv: [/usr/local/bin/k3s, kubectl, wait, --for=condition=Ready, "node/{{ item }}", --timeout=15s]
+      register: ready_status
+      retries: 12
+      delay: 5
+      until: ready_status.rc == 0
+      changed_when: false
+      loop: "{{ groups.k3s_pilot }}"
+    - name: Inspect worker placement and Kubernetes versions
+      ansible.builtin.command: /usr/local/bin/k3s kubectl get nodes -o wide
+      register: nodes
+      changed_when: false
+    - ansible.builtin.debug:
+        var: nodes.stdout_lines

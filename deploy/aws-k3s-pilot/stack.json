@@ -1,0 +1,397 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "Three-node FlashcardApp K3s pilot, managed by Ansible after EC2 provisioning",
+  "Parameters": {
+    "VpcId": {
+      "Type": "AWS::EC2::VPC::Id"
+    },
+    "SubnetId": {
+      "Type": "AWS::EC2::Subnet::Id"
+    },
+    "ControllerGroup": {
+      "Type": "AWS::EC2::SecurityGroup::Id"
+    },
+    "KeyName": {
+      "Type": "AWS::EC2::KeyPair::KeyName"
+    },
+    "AmiId": {
+      "Type": "AWS::EC2::Image::Id",
+      "Description": "Verified Amazon-owned AL2023 x86_64 AMI with /dev/xvda root mapping"
+    },
+    "ExpiresAtUtc": {
+      "Type": "String",
+      "AllowedPattern": "[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z",
+      "Description": "UTC teardown deadline. Tag only, no automatic deletion."
+    }
+  },
+  "Resources": {
+    "PilotGroup": {
+      "Type": "AWS::EC2::SecurityGroup",
+      "Properties": {
+        "GroupDescription": "Pilot nodes with private peer and controller ingress only",
+        "VpcId": {
+          "Ref": "VpcId"
+        },
+        "Tags": [
+          {
+            "Key": "Project",
+            "Value": "FlashcardApp-K3s-Pilot"
+          },
+          {
+            "Key": "Pilot",
+            "Value": {
+              "Ref": "AWS::StackName"
+            }
+          },
+          {
+            "Key": "Name",
+            "Value": {
+              "Fn::Sub": "${AWS::StackName}-nodes"
+            }
+          },
+          {
+            "Key": "ExpiresAtUtc",
+            "Value": {
+              "Ref": "ExpiresAtUtc"
+            }
+          }
+        ]
+      }
+    },
+    "SshFromController": {
+      "Type": "AWS::EC2::SecurityGroupIngress",
+      "Properties": {
+        "GroupId": {
+          "Ref": "PilotGroup"
+        },
+        "SourceSecurityGroupId": {
+          "Ref": "ControllerGroup"
+        },
+        "IpProtocol": "tcp",
+        "FromPort": 22,
+        "ToPort": 22
+      }
+    },
+    "ApiFromController": {
+      "Type": "AWS::EC2::SecurityGroupIngress",
+      "Properties": {
+        "GroupId": {
+          "Ref": "PilotGroup"
+        },
+        "SourceSecurityGroupId": {
+          "Ref": "ControllerGroup"
+        },
+        "IpProtocol": "tcp",
+        "FromPort": 6443,
+        "ToPort": 6443
+      }
+    },
+    "ApiFromNodes": {
+      "Type": "AWS::EC2::SecurityGroupIngress",
+      "Properties": {
+        "GroupId": {
+          "Ref": "PilotGroup"
+        },
+        "SourceSecurityGroupId": {
+          "Ref": "PilotGroup"
+        },
+        "IpProtocol": "tcp",
+        "FromPort": 6443,
+        "ToPort": 6443
+      }
+    },
+    "FlannelFromNodes": {
+      "Type": "AWS::EC2::SecurityGroupIngress",
+      "Properties": {
+        "GroupId": {
+          "Ref": "PilotGroup"
+        },
+        "SourceSecurityGroupId": {
+          "Ref": "PilotGroup"
+        },
+        "IpProtocol": "udp",
+        "FromPort": 8472,
+        "ToPort": 8472
+      }
+    },
+    "KubeletFromNodes": {
+      "Type": "AWS::EC2::SecurityGroupIngress",
+      "Properties": {
+        "GroupId": {
+          "Ref": "PilotGroup"
+        },
+        "SourceSecurityGroupId": {
+          "Ref": "PilotGroup"
+        },
+        "IpProtocol": "tcp",
+        "FromPort": 10250,
+        "ToPort": 10250
+      }
+    },
+    "Server": {
+      "Type": "AWS::EC2::Instance",
+      "Properties": {
+        "ImageId": {
+          "Ref": "AmiId"
+        },
+        "InstanceType": "c7i-flex.large",
+        "KeyName": {
+          "Ref": "KeyName"
+        },
+        "NetworkInterfaces": [
+          {
+            "DeviceIndex": "0",
+            "AssociatePublicIpAddress": true,
+            "GroupSet": [
+              {
+                "Ref": "PilotGroup"
+              }
+            ],
+            "SubnetId": {
+              "Ref": "SubnetId"
+            },
+            "DeleteOnTermination": true
+          }
+        ],
+        "MetadataOptions": {
+          "HttpTokens": "required",
+          "HttpPutResponseHopLimit": 1,
+          "InstanceMetadataTags": "enabled"
+        },
+        "PropagateTagsToVolumeOnCreation": true,
+        "BlockDeviceMappings": [
+          {
+            "DeviceName": "/dev/xvda",
+            "Ebs": {
+              "DeleteOnTermination": true,
+              "Encrypted": true,
+              "VolumeSize": 20,
+              "VolumeType": "gp3"
+            }
+          }
+        ],
+        "Tags": [
+          {
+            "Key": "Project",
+            "Value": "FlashcardApp-K3s-Pilot"
+          },
+          {
+            "Key": "Pilot",
+            "Value": {
+              "Ref": "AWS::StackName"
+            }
+          },
+          {
+            "Key": "Name",
+            "Value": {
+              "Fn::Sub": "${AWS::StackName}-server"
+            }
+          },
+          {
+            "Key": "ExpiresAtUtc",
+            "Value": {
+              "Ref": "ExpiresAtUtc"
+            }
+          }
+        ]
+      }
+    },
+    "Worker1": {
+      "Type": "AWS::EC2::Instance",
+      "Properties": {
+        "ImageId": {
+          "Ref": "AmiId"
+        },
+        "InstanceType": "t3.small",
+        "KeyName": {
+          "Ref": "KeyName"
+        },
+        "NetworkInterfaces": [
+          {
+            "DeviceIndex": "0",
+            "AssociatePublicIpAddress": true,
+            "GroupSet": [
+              {
+                "Ref": "PilotGroup"
+              }
+            ],
+            "SubnetId": {
+              "Ref": "SubnetId"
+            },
+            "DeleteOnTermination": true
+          }
+        ],
+        "CreditSpecification": {
+          "CPUCredits": "standard"
+        },
+        "MetadataOptions": {
+          "HttpTokens": "required",
+          "HttpPutResponseHopLimit": 1,
+          "InstanceMetadataTags": "enabled"
+        },
+        "PropagateTagsToVolumeOnCreation": true,
+        "BlockDeviceMappings": [
+          {
+            "DeviceName": "/dev/xvda",
+            "Ebs": {
+              "DeleteOnTermination": true,
+              "Encrypted": true,
+              "VolumeSize": 20,
+              "VolumeType": "gp3"
+            }
+          },
+          {
+            "DeviceName": "/dev/sdf",
+            "Ebs": {
+              "DeleteOnTermination": true,
+              "Encrypted": true,
+              "VolumeSize": 10,
+              "VolumeType": "gp3"
+            }
+          }
+        ],
+        "Tags": [
+          {
+            "Key": "Project",
+            "Value": "FlashcardApp-K3s-Pilot"
+          },
+          {
+            "Key": "Pilot",
+            "Value": {
+              "Ref": "AWS::StackName"
+            }
+          },
+          {
+            "Key": "Name",
+            "Value": {
+              "Fn::Sub": "${AWS::StackName}-worker1"
+            }
+          },
+          {
+            "Key": "ExpiresAtUtc",
+            "Value": {
+              "Ref": "ExpiresAtUtc"
+            }
+          }
+        ]
+      }
+    },
+    "Worker2": {
+      "Type": "AWS::EC2::Instance",
+      "Properties": {
+        "ImageId": {
+          "Ref": "AmiId"
+        },
+        "InstanceType": "t3.small",
+        "KeyName": {
+          "Ref": "KeyName"
+        },
+        "NetworkInterfaces": [
+          {
+            "DeviceIndex": "0",
+            "AssociatePublicIpAddress": true,
+            "GroupSet": [
+              {
+                "Ref": "PilotGroup"
+              }
+            ],
+            "SubnetId": {
+              "Ref": "SubnetId"
+            },
+            "DeleteOnTermination": true
+          }
+        ],
+        "CreditSpecification": {
+          "CPUCredits": "standard"
+        },
+        "MetadataOptions": {
+          "HttpTokens": "required",
+          "HttpPutResponseHopLimit": 1,
+          "InstanceMetadataTags": "enabled"
+        },
+        "PropagateTagsToVolumeOnCreation": true,
+        "BlockDeviceMappings": [
+          {
+            "DeviceName": "/dev/xvda",
+            "Ebs": {
+              "DeleteOnTermination": true,
+              "Encrypted": true,
+              "VolumeSize": 20,
+              "VolumeType": "gp3"
+            }
+          }
+        ],
+        "Tags": [
+          {
+            "Key": "Project",
+            "Value": "FlashcardApp-K3s-Pilot"
+          },
+          {
+            "Key": "Pilot",
+            "Value": {
+              "Ref": "AWS::StackName"
+            }
+          },
+          {
+            "Key": "Name",
+            "Value": {
+              "Fn::Sub": "${AWS::StackName}-worker2"
+            }
+          },
+          {
+            "Key": "ExpiresAtUtc",
+            "Value": {
+              "Ref": "ExpiresAtUtc"
+            }
+          }
+        ]
+      }
+    }
+  },
+  "Outputs": {
+    "ServerId": {
+      "Value": {
+        "Ref": "Server"
+      }
+    },
+    "ServerPrivateIp": {
+      "Value": {
+        "Fn::GetAtt": [
+          "Server",
+          "PrivateIp"
+        ]
+      }
+    },
+    "Worker1Id": {
+      "Value": {
+        "Ref": "Worker1"
+      }
+    },
+    "Worker1PrivateIp": {
+      "Value": {
+        "Fn::GetAtt": [
+          "Worker1",
+          "PrivateIp"
+        ]
+      }
+    },
+    "Worker2Id": {
+      "Value": {
+        "Ref": "Worker2"
+      }
+    },
+    "Worker2PrivateIp": {
+      "Value": {
+        "Fn::GetAtt": [
+          "Worker2",
+          "PrivateIp"
+        ]
+      }
+    },
+    "NodeSecurityGroup": {
+      "Value": {
+        "Ref": "PilotGroup"
+      }
+    }
+  }
+}

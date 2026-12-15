@@ -1,0 +1,36 @@
+---
+- name: Ensure the protected K3s configuration directory exists
+  ansible.builtin.file:
+    path: /etc/rancher/k3s
+    state: directory
+    mode: '0700'
+- name: Install the verified K3s release binary
+  ansible.builtin.get_url:
+    url: https://github.com/k3s-io/k3s/releases/download/v1.37.3%2Bk3s1/k3s
+    checksum: sha256:08ff1663d3e1aa392785c3d8928a33b296ccb6753037e00b490ce35a9810ec3c
+    dest: /usr/local/bin/k3s
+    mode: '0755'
+  register: k3s_binary
+- name: Install the K3s systemd service
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/k3s-pilot.service
+    mode: '0644'
+    content: |
+      [Unit]
+      Description=FlashcardApp K3s pilot
+      After=network-online.target
+      Wants=network-online.target
+
+      [Service]
+      Type=exec
+      ExecStart=/usr/local/bin/k3s {{ 'server' if 'k3s_server' in group_names else 'agent' }}
+      Restart=on-failure
+      RestartSec=5s
+      Delegate=yes
+      KillMode=process
+      LimitNOFILE=1048576
+      TasksMax=infinity
+
+      [Install]
+      WantedBy=multi-user.target
+  register: k3s_unit
