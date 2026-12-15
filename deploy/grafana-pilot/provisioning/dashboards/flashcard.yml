@@ -1,0 +1,11 @@
+apiVersion: 1
+providers:
+  - name: FlashcardApp pilot
+    orgId: 1
+    folder: FlashcardApp
+    type: file
+    disableDeletion: false
+    editable: false
+    updateIntervalSeconds: 30
+    options:
+      path: ${FLASHCARD_DASHBOARDS}
